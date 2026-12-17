@@ -1,3 +1,5 @@
+#include "rd/tr_desktop.h"
+#include "rd/tr_rd.h"
 #include "tr_input_wayland_internal.h"
 /* Linux evdev mouse button codes (<linux/input-event-codes.h>) */
 enum {
@@ -400,6 +402,12 @@ tr_input_t *tr_input_create_for_display(const char *display_id) {
         return NULL;
     }
 
+    if (tr_desktop_uses_rd()) {
+        in->rd = true;
+        snprintf(in->rd_display, sizeof(in->rd_display), "%s", in->target_output_name);
+        return in;
+    }
+
     in->display = wl_display_connect(NULL);
     if (!in->display) {
         pthread_mutex_destroy(&in->lock);
@@ -463,6 +471,11 @@ void tr_input_set_output(tr_input_t *in, const char *display_id) {
     } else {
         in->target_output_name[0] = '\0';
     }
+    if (in->rd) {
+        snprintf(in->rd_display, sizeof(in->rd_display), "%s", in->target_output_name);
+        pthread_mutex_unlock(&in->lock);
+        return;
+    }
     if (in->display) {
         tr_input_sync_events_locked(in, true, false);
         in->outputs_dirty = false;
@@ -477,6 +490,12 @@ void tr_input_destroy(tr_input_t *in) {
     }
 
     tr_input_release_all(in);
+
+    if (in->rd) {
+        pthread_mutex_destroy(&in->lock);
+        free(in);
+        return;
+    }
 
     pthread_mutex_lock(&in->lock);
     if (in->idle_inhibitor) {
@@ -557,6 +576,15 @@ void tr_input_mouse_move(tr_input_t *in, double norm_x, double norm_y) {
     if (norm_y < 0.0) norm_y = 0.0;
     if (norm_y > 1.0) norm_y = 1.0;
 
+    if (in->rd) {
+        char disp[64];
+        pthread_mutex_lock(&in->lock);
+        snprintf(disp, sizeof(disp), "%s", in->rd_display);
+        pthread_mutex_unlock(&in->lock);
+        tr_rd_pointer_abs(disp, norm_x, norm_y);
+        return;
+    }
+
     const uint32_t x = (uint32_t)(norm_x * 65535.0 + 0.5);
     const uint32_t y = (uint32_t)(norm_y * 65535.0 + 0.5);
 
@@ -577,6 +605,15 @@ void tr_input_mouse_button(tr_input_t *in, uint32_t button_index, bool down) {
 
     const uint32_t code = dom_button_to_evdev(button_index);
     if (code == 0) {
+        return;
+    }
+
+    if (in->rd) {
+        pthread_mutex_lock(&in->lock);
+        if (down) in->held_buttons |= 1u << button_index;
+        else in->held_buttons &= ~(1u << button_index);
+        pthread_mutex_unlock(&in->lock);
+        tr_rd_pointer_button(code, down);
         return;
     }
 
@@ -616,6 +653,11 @@ void tr_input_mouse_wheel(tr_input_t *in, double dx, double dy) {
     if (dy < -10000.0) dy = -10000.0;
     if (dy >  10000.0) dy =  10000.0;
 
+    if (in->rd) {
+        tr_rd_pointer_axis(dx, dy);
+        return;
+    }
+
     pthread_mutex_lock(&in->lock);
     tr_input_sync_events_locked(in, false, false);
     if (in->vptr && in->display) {
@@ -639,6 +681,23 @@ void tr_input_mouse_wheel(tr_input_t *in, double dx, double dy) {
 
 void tr_input_release_all(tr_input_t *in) {
     if (!in) {
+        return;
+    }
+
+    if (in->rd) {
+        pthread_mutex_lock(&in->lock);
+        uint32_t held = in->held_buttons;
+        uint64_t keys[4];
+        memcpy(keys, in->pressed_keys, sizeof(keys));
+        in->held_buttons = 0;
+        memset(in->pressed_keys, 0, sizeof(in->pressed_keys));
+        pthread_mutex_unlock(&in->lock);
+        for (uint32_t idx = 0; idx <= 4u; ++idx) {
+            if (held & (1u << idx)) tr_rd_pointer_button(dom_button_to_evdev(idx), false);
+        }
+        for (uint32_t kc = 0; kc < 256u; ++kc) {
+            if (tr_input_key_bitset_get(keys, kc)) tr_rd_key(kc, false);
+        }
         return;
     }
 
@@ -690,6 +749,11 @@ void tr_input_release_all(tr_input_t *in) {
 
 void tr_input_set_idle_inhibit(tr_input_t *in, bool active) {
     if (!in) {
+        return;
+    }
+
+    if (in->rd) {
+        tr_rd_set_idle_inhibit(active);
         return;
     }
 

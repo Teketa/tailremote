@@ -2,6 +2,8 @@
 #define _GNU_SOURCE
 #endif
 
+#include "rd/tr_desktop.h"
+#include "rd/tr_rd.h"
 #include "tr_capture_internal.h"
 #include "tr_json.h"
 #include "tr_proc.h"
@@ -24,6 +26,9 @@ static int run_hyprctl(const char *const argv[], char **out_buf, size_t *out_len
 }
 
 int tr_capture_list_displays(tr_display_t *out, int max_out) {
+    if (tr_desktop_uses_rd()) {
+        return tr_rd_list_displays(out, max_out);
+    }
     if (!out || max_out <= 0) {
         return -1;
     }
@@ -90,6 +95,9 @@ int tr_capture_list_displays(tr_display_t *out, int max_out) {
 
 int tr_capture_ensure_headless(int width, int height, int fps, float scale,
                                char *out_name, size_t out_cap) {
+    if (tr_desktop_uses_rd()) {
+        return tr_rd_ensure_virtual(width, height, fps, scale, out_name, out_cap);
+    }
     if (width <= 0)  width = 1920;
     if (height <= 0) height = 1080;
     if (fps <= 0)    fps = 60;
@@ -160,6 +168,9 @@ int tr_capture_ensure_headless(int width, int height, int fps, float scale,
 }
 
 int tr_capture_remove_headless(const char *name) {
+    if (tr_desktop_uses_rd()) {
+        return tr_rd_remove_virtual((name && name[0]) ? name : TR_RD_VIRTUAL_NAME);
+    }
     const char *target = (name && name[0]) ? name : "TAILREMOTE";
     const char *argv[] = {"hyprctl", "output", "remove", target, NULL};
     return run_hyprctl(argv, NULL, NULL);
@@ -191,6 +202,9 @@ static bool json_has_dpms_off(const char *json, size_t json_len) {
 }
 
 void tr_capture_wake_dpms(void) {
+    if (tr_desktop_uses_rd()) {
+        return; /* the compositor wakes the screen on injected input */
+    }
     const char *argv_mon[] = {"hyprctl", "-j", "monitors", NULL};
     char *json = NULL;
     size_t json_len = 0;

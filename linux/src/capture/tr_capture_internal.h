@@ -66,7 +66,10 @@ typedef struct {
     struct wl_buffer *wl_buf;
 } dmabuf_buf_t;
 
+struct tr_pw_capture;
+
 struct tr_capture {
+    struct tr_pw_capture *pw; /* GNOME / portal backend: everything below unused */
     char         display_id[64];
     int          target_fps;
     tr_frame_cb  on_frame;

@@ -58,6 +58,8 @@ typedef struct tr_input_output {
 
 struct tr_input {
     pthread_mutex_t lock;
+    bool rd;                    /* GNOME / portal: inject over D-Bus, Wayland fields unused */
+    char rd_display[64];
 
     struct wl_display *display;
     struct wl_registry *registry;
@@ -101,6 +103,8 @@ struct tr_input {
 extern const struct wl_keyboard_listener tr_input_keyboard_listener;
 
 uint32_t tr_input_now_ms(void);
+uint32_t tr_input_dom_to_evdev(const char *dom_code);
+void tr_input_rd_key(struct tr_input *in, uint32_t keycode, bool down, uint8_t mods);
 bool tr_input_key_bitset_get(const uint64_t bits[4], uint32_t keycode);
 void tr_input_key_bitset_set(uint64_t bits[4], uint32_t keycode, bool down);
 void tr_input_sync_events_locked(struct tr_input *in, bool force_roundtrip, bool poll_hypr);

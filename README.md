@@ -218,11 +218,14 @@ open ~/Applications/TailRemote.app
 # Windows (CMake 3.24+ / Visual Studio 2022 Build Tools)
 .\windows\build.ps1 -Architecture x64
 
-# Omarchy / Arch Linux (CMake + Ninja + Wayland + PipeWire)
+# Linux: Omarchy / Arch, GNOME (Linux Mint, Ubuntu), KDE Plasma (Bazzite)
+# (CMake + Ninja + Wayland + PipeWire + libsystemd)
 ./tailrtc/scripts/build_mbedtls_min.sh
 cmake -S linux -B linux/build -G Ninja -DCMAKE_BUILD_TYPE=Release
 cmake --build linux/build
 ```
+
+GNOME and KDE Plasma hosts, the `.deb` for Linux Mint / Ubuntu, and the no-root `~/.local` install for Bazzite are covered in **[linux/packaging/README.md](linux/packaging/README.md)**.
 
 See **[docs/DEVELOPMENT.md](docs/DEVELOPMENT.md)** for Apple notarization (`macos/release.sh`), benchmark harness, and E2E test instructions.
 
@@ -232,7 +235,7 @@ See **[docs/DEVELOPMENT.md](docs/DEVELOPMENT.md)** for Apple notarization (`maco
 
 ## Philosophy
 
-Broader Linux desktop support beyond Omarchy / Hyprland is next.
+GNOME and KDE Plasma desktops are supported alongside Omarchy / Hyprland; see [linux/packaging/README.md](linux/packaging/README.md).
 
 TailRemote is an **opinionated, open-source** (not open-contribution) project maintained clean-room, so external pull requests and suggested code patches or implementations are not needed or accepted (PRs are closed automatically). What genuinely helps is opening an [Issue](https://github.com/LewisOrton/tailremote/issues) with clear bug reports and reproduction steps, test cases, real-world diagnostics (including `tailremote status`), or feature and design directions.
 

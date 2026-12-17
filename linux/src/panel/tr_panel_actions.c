@@ -1,3 +1,5 @@
+#include <unistd.h>
+#include "rd/tr_desktop.h"
 #include "tr_panel_peer_actions.h"
 #include "host/tr_update.h"
 enum {
@@ -226,7 +228,7 @@ static bool detect_hyprland(void) {
 static void action_ai_fix(tr_wl_panel_t *p) {
     const char *platform_label = p->theme.detected ? "Linux/Omarchy"
                                : detect_hyprland() ? "Linux/Hyprland"
-                                                   : "Linux/Wayland";
+                                                   : tr_desktop_platform_label();
     const char *ts_status = p->state.network_error[0] ? p->state.network_error
                           : p->state.url[0]           ? p->state.url
                                                       : "not connected";
@@ -415,7 +417,11 @@ static void *update_launch_worker(void *arg) {
     tr_wl_panel_t *p = job->panel;
 
     char toast[96] = { 0 };
-    if (tr_update_launch_terminal(job->latest, job->pkg_url)) {
+    if (access("/usr/bin/pacman", X_OK) != 0) {
+        /* Upgrades ship as Arch packages; .deb and ~/.local installs update by
+         * rebuilding (see linux/packaging/README.md). */
+        snprintf(toast, sizeof(toast), "Update by reinstalling TailRemote %s", job->latest);
+    } else if (tr_update_launch_terminal(job->latest, job->pkg_url)) {
         snprintf(toast, sizeof(toast), "Opening terminal to update...");
     } else {
         char cmd[512];

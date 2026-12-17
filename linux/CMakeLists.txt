@@ -16,7 +16,10 @@ pkg_check_modules(WAYLAND_CLIENT REQUIRED IMPORTED_TARGET wayland-client)
 pkg_check_modules(WAYLAND_PROTOCOLS REQUIRED wayland-protocols)
 pkg_get_variable(WAYLAND_PROTOCOLS_DIR wayland-protocols pkgdatadir)
 find_program(WAYLAND_SCANNER wayland-scanner REQUIRED)
-pkg_check_modules(PIPEWIRE QUIET IMPORTED_TARGET libpipewire-0.3)
+# PipeWire carries audio everywhere and video on GNOME / KDE; sd-bus talks to
+# Mutter and xdg-desktop-portal.
+pkg_check_modules(PIPEWIRE REQUIRED IMPORTED_TARGET libpipewire-0.3)
+pkg_check_modules(LIBSYSTEMD REQUIRED IMPORTED_TARGET libsystemd)
 
 set(TR_WL_GENERATED_HDRS "")
 set(TR_WL_GENERATED_SRCS "")
@@ -112,6 +115,13 @@ set(TR_LINUX_SOURCES
   src/capture/tr_capture_hypr.c
   src/capture/tr_capture_displays.c
   src/capture/tr_capture_wayland.c
+  src/capture/tr_capture_pw.c
+  src/rd/tr_desktop.c
+  src/rd/tr_dbus.c
+  src/rd/tr_rd.c
+  src/rd/tr_rd_mutter.c
+  src/rd/tr_rd_portal.c
+  src/rd/tr_rd_displays.c
   src/encoder/tr_encoder_nvenc.c
   src/encoder/tr_encoder_nvenc_probe.c
   src/encoder/tr_encoder_vaapi.c
@@ -156,7 +166,13 @@ target_include_directories(tailremote PRIVATE
   "${CMAKE_CURRENT_BINARY_DIR}"
 )
 if(NOT DEFINED TAILREMOTE_VERSION)
-  set(TAILREMOTE_VERSION "2.0.0")
+  # Newest "## vX.Y.Z" release section of CHANGELOG.md
+  file(STRINGS "${CMAKE_CURRENT_SOURCE_DIR}/../CHANGELOG.md" _tr_release_lines REGEX "^## v[0-9]+\\.[0-9]+\\.[0-9]+")
+  list(GET _tr_release_lines 0 _tr_release_line)
+  string(REGEX MATCH "[0-9]+\\.[0-9]+\\.[0-9]+" TAILREMOTE_VERSION "${_tr_release_line}")
+  if(NOT TAILREMOTE_VERSION)
+    set(TAILREMOTE_VERSION "0.0.0")
+  endif()
 endif()
 target_compile_definitions(tailremote PRIVATE
   TAILREMOTE_VERSION="${TAILREMOTE_VERSION}"
@@ -180,14 +196,13 @@ target_link_libraries(tailremote PRIVATE
   tailopus
   tailhttp
   PkgConfig::WAYLAND_CLIENT
+  PkgConfig::PIPEWIRE
+  PkgConfig::LIBSYSTEMD
   dl
   pthread
   m
 )
-if(PIPEWIRE_FOUND)
-  target_compile_definitions(tailremote PRIVATE TAILREMOTE_HAS_PIPEWIRE=1)
-  target_link_libraries(tailremote PRIVATE PkgConfig::PIPEWIRE)
-endif()
+target_compile_definitions(tailremote PRIVATE TAILREMOTE_HAS_PIPEWIRE=1)
 
 include(CTest)
 if(BUILD_TESTING)

@@ -2,6 +2,8 @@
 #define _GNU_SOURCE
 #endif
 
+#include "capture/tr_capture_pw.h"
+#include "rd/tr_desktop.h"
 #include "tr_capture_internal.h"
 #include "wlr-screencopy-unstable-v1-client-protocol.h"
 
@@ -387,6 +389,14 @@ tr_capture_t *tr_capture_create(const char *display_id, int target_fps,
     if (!cap) {
         return NULL;
     }
+    if (tr_desktop_uses_rd()) {
+        cap->pw = tr_pw_capture_create(display_id, target_fps, on_frame, userdata);
+        if (!cap->pw) {
+            free(cap);
+            return NULL;
+        }
+        return cap;
+    }
     for (int i = 0; i < TR_BUF_SLOTS; i++) {
         cap->bufs[i].fd    = -1;
         cap->dmabufs[i].fd = -1;
@@ -422,6 +432,9 @@ tr_capture_t *tr_capture_create(const char *display_id, int target_fps,
 }
 
 int tr_capture_start(tr_capture_t *cap) {
+    if (cap && cap->pw) {
+        return tr_pw_capture_start(cap->pw);
+    }
     if (!cap || cap->started) {
         return -1;
     }
@@ -438,6 +451,10 @@ int tr_capture_start(tr_capture_t *cap) {
 }
 
 void tr_capture_stop(tr_capture_t *cap) {
+    if (cap && cap->pw) {
+        tr_pw_capture_stop(cap->pw);
+        return;
+    }
     if (!cap || !cap->started) {
         return;
     }
@@ -450,6 +467,10 @@ void tr_capture_stop(tr_capture_t *cap) {
 }
 
 void tr_capture_set_show_cursor(tr_capture_t *cap, bool show) {
+    if (cap && cap->pw) {
+        tr_pw_capture_set_show_cursor(cap->pw, show);
+        return;
+    }
     if (!cap) {
         return;
     }
@@ -462,6 +483,9 @@ void tr_capture_set_show_cursor(tr_capture_t *cap, bool show) {
 }
 
 void tr_capture_disable_dmabuf(tr_capture_t *cap) {
+    if (cap && cap->pw) {
+        return; /* PipeWire path is shared-memory only */
+    }
     if (!cap) {
         return;
     }
@@ -472,6 +496,10 @@ void tr_capture_disable_dmabuf(tr_capture_t *cap) {
 }
 
 void tr_capture_request_settle(tr_capture_t *cap) {
+    if (cap && cap->pw) {
+        tr_pw_capture_request_settle(cap->pw);
+        return;
+    }
     if (!cap) {
         return;
     }
@@ -481,6 +509,11 @@ void tr_capture_request_settle(tr_capture_t *cap) {
 
 void tr_capture_destroy(tr_capture_t *cap) {
     if (!cap) {
+        return;
+    }
+    if (cap->pw) {
+        tr_pw_capture_destroy(cap->pw);
+        free(cap);
         return;
     }
     tr_capture_stop(cap);

@@ -1,3 +1,4 @@
+#include "rd/tr_rd.h"
 #include "tr_input_keymap.h"
 #include "tr_input_wayland_internal.h"
 
@@ -329,6 +330,11 @@ void tr_input_key(tr_input_t *in, const char *dom_code, bool down, uint8_t mods)
         return;
     }
 
+    if (in->rd) {
+        tr_input_rd_key(in, keycode, down, mods);
+        return;
+    }
+
     pthread_mutex_lock(&in->lock);
     tr_input_sync_events_locked(in, false, true);
     if (in->vkbd && in->display) {
@@ -388,3 +394,61 @@ void tr_input_key(tr_input_t *in, const char *dom_code, bool down, uint8_t mods)
     pthread_mutex_unlock(&in->lock);
 }
 
+
+uint32_t tr_input_dom_to_evdev(const char *dom_code) {
+    return dom_code ? dom_code_to_evdev(dom_code) : 0u;
+}
+
+/*
+ * GNOME / portal keyboard. The compositor applies the host's own keymap to
+ * physical evdev keycodes, so only modifier state needs care: before a
+ * non-modifier key goes down, press or release modifiers so they match the
+ * viewer's modifier hint (a lost keyup on the viewer cannot leave Ctrl stuck).
+ */
+void tr_input_rd_key(struct tr_input *in, uint32_t keycode, bool down, uint8_t mods) {
+    static const struct {
+        uint8_t flag;
+        uint32_t left;
+        uint32_t right;
+    } k_mods[] = {
+        {TR_MOD_SHIFT, TR_KEY_LEFTSHIFT, TR_KEY_RIGHTSHIFT},
+        {TR_MOD_CTRL, TR_KEY_LEFTCTRL, TR_KEY_RIGHTCTRL},
+        {TR_MOD_ALT, TR_KEY_LEFTALT, TR_KEY_RIGHTALT},
+        {TR_MOD_META, TR_KEY_LEFTMETA, TR_KEY_RIGHTMETA},
+    };
+    uint32_t sync_codes[8];
+    bool sync_down[8];
+    int nsync = 0;
+
+    pthread_mutex_lock(&in->lock);
+    if (down && !is_modifier_keycode(keycode)) {
+        for (size_t i = 0; i < sizeof(k_mods) / sizeof(k_mods[0]); ++i) {
+            bool want = (mods & k_mods[i].flag) != 0;
+            bool l = tr_input_key_bitset_get(in->pressed_keys, k_mods[i].left);
+            bool r = tr_input_key_bitset_get(in->pressed_keys, k_mods[i].right);
+            if (want && !l && !r) {
+                tr_input_key_bitset_set(in->pressed_keys, k_mods[i].left, true);
+                sync_codes[nsync] = k_mods[i].left;
+                sync_down[nsync++] = true;
+            } else if (!want) {
+                if (l) {
+                    tr_input_key_bitset_set(in->pressed_keys, k_mods[i].left, false);
+                    sync_codes[nsync] = k_mods[i].left;
+                    sync_down[nsync++] = false;
+                }
+                if (r) {
+                    tr_input_key_bitset_set(in->pressed_keys, k_mods[i].right, false);
+                    sync_codes[nsync] = k_mods[i].right;
+                    sync_down[nsync++] = false;
+                }
+            }
+        }
+    }
+    bool was_down = tr_input_key_bitset_get(in->pressed_keys, keycode);
+    tr_input_key_bitset_set(in->pressed_keys, keycode, down);
+    pthread_mutex_unlock(&in->lock);
+
+    for (int i = 0; i < nsync; ++i) tr_rd_key(sync_codes[i], sync_down[i]);
+    if (!down && !was_down) return; /* never release a key the host does not hold */
+    tr_rd_key(keycode, down);
+}

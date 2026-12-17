@@ -1,3 +1,4 @@
+#include "rd/tr_desktop.h"
 #include "tr_drop_target_internal.h"
 #include "tr_proc.h"
 
@@ -180,6 +181,9 @@ static void extract_folder_label(const char *path, const char *home_real,
 
 int tr_drop_target_probe(double norm_x, double norm_y, const char *display_id,
                          tr_drop_target_t *out) {
+    if (tr_desktop_uses_rd()) {
+        return -1;
+    }
     if (!out) {
         return -1;
     }
@@ -276,6 +280,9 @@ int tr_drop_target_resolve_tracked_window(const char *window_id,
                                           int orig_w, int orig_h,
                                           double *out_nx, double *out_ny,
                                           char *out_display, size_t out_display_cap) {
+    if (tr_desktop_uses_rd()) {
+        return -1;
+    }
     if (!window_id || !window_id[0] || !out_nx || !out_ny ||
         orig_w <= 0 || orig_h <= 0 ||
         rel_x < 0 || rel_x >= orig_w || rel_y < 0 || rel_y >= orig_h) {

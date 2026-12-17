@@ -4,6 +4,7 @@
 #include "tr_json.h"
 #include "tr_omarchy.h"
 #include "panel/tr_panel.h"
+#include "rd/tr_desktop.h"
 #include "tr_tailscale.h"
 
 #include <arpa/inet.h>
@@ -56,12 +57,38 @@ static void resolve_default_web_dir(char *out, size_t cap) {
             return;
         }
     }
+    /* Relocatable installs (e.g. ~/.local on Bazzite): <prefix>/bin/tailremote
+     * serves <prefix>/share/tailremote/web. */
+    char exe[PATH_MAX];
+    ssize_t n = readlink("/proc/self/exe", exe, sizeof(exe) - 1);
+    if (n > 0) {
+        exe[n] = '\0';
+        char *slash = strrchr(exe, '/');
+        if (slash) {
+            *slash = '\0';
+            char cand[PATH_MAX];
+            int m = snprintf(cand, sizeof(cand), "%s/../share/tailremote/web", exe);
+            if (m > 0 && (size_t)m < sizeof(cand) && dir_has_index(cand)) {
+                snprintf(out, cap, "%s", cand);
+                return;
+            }
+        }
+    }
+    const char *home = getenv("HOME");
+    if (home && home[0]) {
+        char cand[PATH_MAX];
+        int m = snprintf(cand, sizeof(cand), "%s/.local/share/tailremote/web", home);
+        if (m > 0 && (size_t)m < sizeof(cand) && dir_has_index(cand)) {
+            snprintf(out, cap, "%s", cand);
+            return;
+        }
+    }
     snprintf(out, cap, "web");
 }
 
 static void print_help(void) {
     printf(
-        "TailRemote %s (Linux / Omarchy native host)\n\n"
+        "TailRemote %s (Linux native host: GNOME, KDE Plasma, Hyprland / Omarchy)\n\n"
         "Usage:\n"
         "  tailremote                  Open the native Wayland Hub UI (or 'up' when headless)\n"
         "  tailremote panel [options]  Open the native Wayland / Omarchy Hub UI\n"
@@ -78,7 +105,7 @@ static void print_help(void) {
         "  --port <N>                  Local HTTP listen port (default: 7442)\n"
         "  --https-port <N>            Tailscale Serve HTTPS port (default: 7443)\n"
         "  --web-dir <DIR>             Path to web/ static assets\n"
-        "  --headless                  Create a headless Hyprland output if no display exists\n"
+        "  --headless                  Create a virtual output if no display exists (Hyprland, GNOME)\n"
         "  --direct                    Direct Network mode (0.0.0.0 + session token auth)\n"
         "  --token <TOKEN>             Custom token for --direct mode\n"
         "  --no-serve                  Do not run 'tailscale serve --bg'\n"
@@ -278,6 +305,8 @@ static void print_local_diagnostics(void) {
     bool has_wl_clip = has_executable_in_path("wl-copy") && has_executable_in_path("wl-paste");
     printf("Subsystems: pipewire=%s, wl-clipboard=%s\n",
            pw_state, has_wl_clip ? "ok" : "missing");
+    printf("Desktop:    %s, capture/input via %s\n", tr_desktop_platform_label(),
+           tr_desktop_backend_name(tr_desktop_backend()));
     printf("Logs:       journalctl --user -u tailremote-host.service -n 50 --no-pager\n");
 }
 
@@ -352,7 +381,11 @@ static const char *detect_platform_tag(const tr_jv_t *status_root) {
     if (detect_hyprland()) {
         return "linux/hyprland";
     }
-    return "linux/wayland";
+    switch (tr_desktop_backend()) {
+        case TR_DESKTOP_MUTTER: return "linux/gnome";
+        case TR_DESKTOP_PORTAL: return "linux/portal";
+        default: return "linux/wayland";
+    }
 }
 
 static int cmd_status(int argc, char **argv) {
