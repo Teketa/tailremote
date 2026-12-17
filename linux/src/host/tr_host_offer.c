@@ -305,7 +305,13 @@ void tr_host_handle_offer(tr_host_t *host, tailhttp_conn_t *conn, const tailhttp
         snprintf(ts_ipv4, sizeof(ts_ipv4), "%s", host->ts.ipv4);
         pthread_mutex_unlock(&host->mu);
     }
-    if (!is_direct_req && ts_ipv4[0]) {
+    if (!is_direct_req && tr_host_is_local_request(host, req, is_direct_req)) {
+        /* --allow-local test viewer on this machine: the tailnet IP may not be
+         * a local address (e.g. under tailmix), but loopback always is. */
+        snprintf(ip_storage[ip_count], 64, "127.0.0.1");
+        host_ips[ip_count] = ip_storage[ip_count];
+        ip_count++;
+    } else if (!is_direct_req && ts_ipv4[0]) {
         snprintf(ip_storage[ip_count], 64, "%s", ts_ipv4);
         host_ips[ip_count] = ip_storage[ip_count];
         ip_count++;

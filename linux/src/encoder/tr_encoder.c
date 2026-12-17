@@ -4,6 +4,8 @@
 
 #include "tr_encoder.h"
 
+#include <stdio.h>
+#include <pthread.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -112,14 +114,70 @@ const char *tr_encoder_backend_name(const tr_encoder_t *enc) {
     return enc->ops->backend_name(enc->impl);
 }
 
-bool tr_encoder_supports_hevc(void) {
+static void trial_pkt_cb(const tr_encoded_pkt_t *pkt, void *userdata) {
+    (void)pkt;
+    (void)userdata;
+}
+
+/*
+ * Drivers can advertise an HEVC encode entrypoint that the encoder's settings
+ * do not work with (e.g. Intel Gen9 with the non-free iHD driver fails every
+ * vaEndPicture). Encode one small frame before offering HEVC to viewers, so
+ * they fall back to H.264 instead of getting a stream with no frames.
+ */
+static bool hevc_trial_encode(void) {
+    const uint32_t w = 640, h = 480;
+    tr_encoder_cfg_t cfg;
+    memset(&cfg, 0, sizeof(cfg));
+    cfg.codec = TR_CODEC_HEVC;
+    cfg.width = w;
+    cfg.height = h;
+    cfg.fps = 30;
+    cfg.bitrate_bps = 2000000;
+    tr_encoder_t *enc = tr_encoder_create(&cfg, trial_pkt_cb, NULL);
+    if (!enc) return false;
+    size_t size = (size_t)w * h * 4u;
+    uint8_t *pixels = (uint8_t *)malloc(size);
+    int rc = -1;
+    if (pixels) {
+        memset(pixels, 0x40, size);
+        tr_frame_t f;
+        memset(&f, 0, sizeof(f));
+        f.width = w;
+        f.height = h;
+        f.stride = w * 4u;
+        f.drm_format = 0x34325258u; /* XR24 */
+        f.dmabuf_fd = -1;
+        f.shm_data = pixels;
+        f.shm_size = size;
+        rc = tr_encoder_encode(enc, &f, true);
+        free(pixels);
+    }
+    tr_encoder_destroy(enc);
+    if (rc != 0) {
+        fprintf(stderr, "[encoder] HEVC is advertised but a test encode failed; offering H.264 only\n");
+    }
+    return rc == 0;
+}
+
+static pthread_once_t g_hevc_once = PTHREAD_ONCE_INIT;
+static bool g_hevc_ok = false;
+
+static void hevc_check_once(void) {
+    bool advertised = false;
     size_t count = sizeof(k_backends) / sizeof(k_backends[0]);
     for (size_t i = 0; i < count; i++) {
         if (k_backends[i]->supports_hevc && k_backends[i]->supports_hevc()) {
-            return true;
+            advertised = true;
+            break;
         }
     }
-    return false;
+    g_hevc_ok = advertised && (getenv("TAILREMOTE_SKIP_HEVC_TEST") || hevc_trial_encode());
+}
+
+bool tr_encoder_supports_hevc(void) {
+    pthread_once(&g_hevc_once, hevc_check_once);
+    return g_hevc_ok;
 }
 
 void tr_encoder_probe(tr_encoder_probe_t *out) {
@@ -136,6 +194,7 @@ void tr_encoder_probe(tr_encoder_probe_t *out) {
 #ifdef TAILREMOTE_HAS_VAAPI
     if (tr_vaapi_probe(&out->h264, &out->hevc, out->vendor, sizeof(out->vendor))) {
         out->backend = "vaapi";
+        if (out->hevc) out->hevc = tr_encoder_supports_hevc();
         return;
     }
 #endif
