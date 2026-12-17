@@ -2,6 +2,8 @@
 #include "tr_json.h"
 #include "tr_proc.h"
 
+#include <unistd.h>
+#include <pthread.h>
 #include <arpa/inet.h>
 #include <ifaddrs.h>
 #include <net/if.h>
@@ -93,6 +95,59 @@ static int run_cmd_capture(const char *const argv[], char **out_buf, size_t *out
     return (rc == 0) ? exit_code : -1;
 }
 
+/*
+ * The Tailscale CLI command, as a prefix for the subcommand arguments:
+ *   TAILREMOTE_TAILSCALE="tailmix ts --profile work"   explicit override
+ *   tailmix (multi-tailnet manager) when its daemon runs and tailscaled does not:
+ *       tailmix ts --profile ${TAILREMOTE_TAILMIX_PROFILE:-default}
+ *   tailscale                                          otherwise
+ */
+#define TR_TS_MAX_PREFIX 8
+static pthread_once_t g_ts_cmd_once = PTHREAD_ONCE_INIT;
+static char g_ts_cmd_buf[256];
+static const char *g_ts_cmd[TR_TS_MAX_PREFIX];
+static size_t g_ts_cmd_len = 0;
+
+static void ts_cmd_split(void) {
+    g_ts_cmd_len = 0;
+    char *save = NULL;
+    for (char *tok = strtok_r(g_ts_cmd_buf, " \t", &save);
+         tok && g_ts_cmd_len < TR_TS_MAX_PREFIX;
+         tok = strtok_r(NULL, " \t", &save)) {
+        g_ts_cmd[g_ts_cmd_len++] = tok;
+    }
+}
+
+static void ts_cmd_init(void) {
+    const char *env = getenv("TAILREMOTE_TAILSCALE");
+    if (env && env[0]) {
+        snprintf(g_ts_cmd_buf, sizeof(g_ts_cmd_buf), "%s", env);
+    } else if (access("/run/tailmix/tailmixd.sock", F_OK) == 0 &&
+               access("/run/tailscale/tailscaled.sock", F_OK) != 0) {
+        const char *profile = getenv("TAILREMOTE_TAILMIX_PROFILE");
+        snprintf(g_ts_cmd_buf, sizeof(g_ts_cmd_buf), "tailmix ts --profile %s",
+                 (profile && profile[0]) ? profile : "default");
+    } else {
+        snprintf(g_ts_cmd_buf, sizeof(g_ts_cmd_buf), "tailscale");
+    }
+    ts_cmd_split();
+    if (g_ts_cmd_len == 0) {
+        snprintf(g_ts_cmd_buf, sizeof(g_ts_cmd_buf), "tailscale");
+        ts_cmd_split();
+    }
+}
+
+/* Runs the Tailscale CLI with the given subcommand arguments (NULL-terminated). */
+static int run_ts_capture(const char *const args[], char **out_buf, size_t *out_len, size_t max_bytes) {
+    pthread_once(&g_ts_cmd_once, ts_cmd_init);
+    const char *argv[TR_TS_MAX_PREFIX + 12];
+    size_t n = 0;
+    for (size_t i = 0; i < g_ts_cmd_len; ++i) argv[n++] = g_ts_cmd[i];
+    for (size_t i = 0; args[i] && n + 1 < sizeof(argv) / sizeof(argv[0]); ++i) argv[n++] = args[i];
+    argv[n] = NULL;
+    return run_cmd_capture(argv, out_buf, out_len, max_bytes);
+}
+
 static void extract_ips(const tr_jv_t *ips_arr, char *ipv4, size_t v4_cap, char *ipv6, size_t v6_cap) {
     if (!tr_jv_is_arr(ips_arr)) return;
     size_t n = tr_jv_len(ips_arr);
@@ -112,10 +167,10 @@ int tr_tailscale_query(tr_ts_status_t *out, uint16_t https_port) {
     memset(out, 0, sizeof(*out));
     if (https_port == 0) https_port = TR_TS_DEFAULT_HTTPS_PORT;
 
-    const char *argv[] = { "tailscale", "status", "--json", NULL };
+    const char *args[] = { "status", "--json", NULL };
     char *raw = NULL;
     size_t raw_len = 0;
-    int rc = run_cmd_capture(argv, &raw, &raw_len, 2 * 1024 * 1024);
+    int rc = run_ts_capture(args, &raw, &raw_len, 2 * 1024 * 1024);
     if (rc != 0 || !raw || raw_len == 0) {
         snprintf(out->error, sizeof(out->error),
                  rc == 127 ? "tailscale CLI not found" : "tailscale is not running");
@@ -203,10 +258,10 @@ int tr_tailscale_serve_start(uint16_t local_port, uint16_t https_port, char *err
     snprintf(https_arg, sizeof(https_arg), "--https=%u", (unsigned)https_port);
     snprintf(target_arg, sizeof(target_arg), "http://127.0.0.1:%u", (unsigned)local_port);
 
-    const char *argv[] = { "tailscale", "serve", "--bg", https_arg, target_arg, NULL };
+    const char *args[] = { "serve", "--bg", https_arg, target_arg, NULL };
     char *out = NULL;
     size_t out_len = 0;
-    int rc = run_cmd_capture(argv, &out, &out_len, 8192);
+    int rc = run_ts_capture(args, &out, &out_len, 8192);
     if (rc != 0) {
         if (err_out && err_cap > 0) {
             if (out && out_len > 0) {
@@ -229,8 +284,8 @@ int tr_tailscale_serve_stop(uint16_t https_port) {
     if (https_port == 0) https_port = TR_TS_DEFAULT_HTTPS_PORT;
     char https_arg[32];
     snprintf(https_arg, sizeof(https_arg), "--https=%u", (unsigned)https_port);
-    const char *argv[] = { "tailscale", "serve", https_arg, "off", NULL };
-    int rc = run_cmd_capture(argv, NULL, NULL, 4096);
+    const char *args[] = { "serve", https_arg, "off", NULL };
+    int rc = run_ts_capture(args, NULL, NULL, 4096);
     return rc == 0 ? 0 : -1;
 }
 
