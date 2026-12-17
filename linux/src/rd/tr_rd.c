@@ -1,6 +1,7 @@
 #include "rd/tr_rd.h"
 #include "rd/tr_dbus.h"
 #include "rd/tr_desktop.h"
+#include "rd/tr_rd_kwin.h"
 
 #include <math.h>
 #include <pthread.h>
@@ -50,9 +51,17 @@ tr_rd_stream_t *tr_rd_stream_open(const char *display_id, bool show_cursor) {
 
     int rc = -1;
     if (st->backend == TR_DESKTOP_MUTTER) {
+        st->transport = TR_RD_VIA_MUTTER;
         rc = tr_rd_mutter_open(st, show_cursor);
-    } else if (st->backend == TR_DESKTOP_PORTAL && !st->is_virtual) {
-        rc = tr_rd_portal_open(st, show_cursor);
+    } else if (st->backend == TR_DESKTOP_PORTAL) {
+        /* KDE: KWin's own screencast when granted, else the portal (no virtual displays). */
+        if (tr_rd_kwin_available()) {
+            st->transport = TR_RD_VIA_KWIN;
+            rc = tr_rd_kwin_open(st, show_cursor);
+        } else if (!st->is_virtual) {
+            st->transport = TR_RD_VIA_PORTAL;
+            rc = tr_rd_portal_open(st, show_cursor);
+        }
     }
     if (rc != 0) {
         free(st);
@@ -77,8 +86,9 @@ void tr_rd_stream_close(tr_rd_stream_t *st) {
     }
     pthread_mutex_unlock(&g_reg_mu);
 
-    if (st->backend == TR_DESKTOP_MUTTER) tr_rd_mutter_close(st);
-    else if (st->backend == TR_DESKTOP_PORTAL) tr_rd_portal_close(st);
+    if (st->transport == TR_RD_VIA_MUTTER) tr_rd_mutter_close(st);
+    else if (st->transport == TR_RD_VIA_KWIN) tr_rd_kwin_close(st);
+    else tr_rd_portal_close(st);
     if (st->pw_fd >= 0) close(st->pw_fd);
     free(st);
 }
@@ -102,11 +112,14 @@ int tr_rd_list_displays(tr_display_t *out, int max_out) {
     if (!out || max_out <= 0) return -1;
     int n = tr_rd_wayland_outputs(out, max_out);
     if (n < 0) n = 0;
-    if (tr_desktop_backend() == TR_DESKTOP_MUTTER) {
-        /* Mutter names virtual monitors Meta-N; ours is listed as TAILREMOTE below. */
+    {
+        /* Compositor-side virtual outputs (Mutter "Meta-N", KWin "...TailRemote")
+         * are listed once, as TAILREMOTE below. */
+        bool mutter = tr_desktop_backend() == TR_DESKTOP_MUTTER;
         int k = 0;
         for (int i = 0; i < n; ++i) {
-            if (strncmp(out[i].id, "Meta-", 5) != 0) out[k++] = out[i];
+            bool virt = mutter ? strncmp(out[i].id, "Meta-", 5) == 0 : strstr(out[i].id, "TailRemote") != NULL;
+            if (!virt) out[k++] = out[i];
         }
         n = k;
     }
@@ -134,8 +147,8 @@ int tr_rd_list_displays(tr_display_t *out, int max_out) {
 }
 
 int tr_rd_ensure_virtual(int width, int height, int fps, float scale, char *out_name, size_t out_cap) {
-    if (tr_desktop_backend() != TR_DESKTOP_MUTTER) {
-        fprintf(stderr, "[rd] virtual displays are only supported on GNOME for now\n");
+    if (tr_desktop_backend() != TR_DESKTOP_MUTTER && !tr_rd_kwin_supports_virtual()) {
+        fprintf(stderr, "[rd] virtual displays need GNOME, or KDE with KWin screencast granted\n");
         return -1;
     }
     if (width <= 0 || height <= 0) return -1;
@@ -172,6 +185,9 @@ int tr_rd_remove_virtual(const char *name) {
 
 typedef struct {
     int backend;
+    int transport;
+    bool is_virtual;
+    char display_id[64];
     char session[256];
     char stream_path[128];
     uint32_t node;
@@ -192,6 +208,9 @@ static bool find_route(const char *display_id, route_t *r) {
     }
     if (pick) {
         r->backend = pick->backend;
+        r->transport = pick->transport;
+        r->is_virtual = pick->is_virtual;
+        snprintf(r->display_id, sizeof(r->display_id), "%s", pick->display_id);
         snprintf(r->session, sizeof(r->session), "%s", pick->rd_path);
         snprintf(r->stream_path, sizeof(r->stream_path), "%s", pick->stream_path);
         r->node = pick->node_id;
@@ -231,6 +250,10 @@ static double clamp01(double v) {
 void tr_rd_pointer_abs(const char *display_id, double nx, double ny) {
     route_t r;
     if (!find_route(display_id, &r) || r.width <= 0 || r.height <= 0) return;
+    if (r.transport == TR_RD_VIA_KWIN) {
+        tr_rd_kwin_pointer_abs(r.display_id, r.is_virtual, clamp01(nx), clamp01(ny));
+        return;
+    }
     double x = clamp01(nx) * (double)(r.width - 1);
     double y = clamp01(ny) * (double)(r.height - 1);
     sd_bus *bus = tr_dbus_lock();
@@ -251,6 +274,10 @@ void tr_rd_pointer_abs(const char *display_id, double nx, double ny) {
 void tr_rd_pointer_button(uint32_t evdev_button, bool down) {
     route_t r;
     if (!find_route(NULL, &r)) return;
+    if (r.transport == TR_RD_VIA_KWIN) {
+        tr_rd_kwin_pointer_button(evdev_button, down);
+        return;
+    }
     sd_bus *bus = tr_dbus_lock();
     if (!bus) return;
     if (r.backend == TR_DESKTOP_MUTTER) {
@@ -272,6 +299,10 @@ void tr_rd_pointer_axis(double dx, double dy) {
     if (dx == 0.0 && dy == 0.0) return;
     route_t r;
     if (!find_route(NULL, &r)) return;
+    if (r.transport == TR_RD_VIA_KWIN) {
+        tr_rd_kwin_pointer_axis(dx, dy); /* wl_pointer axis units, like the viewer */
+        return;
+    }
     /* The viewer sends wl_pointer-style axis units (10 per wheel notch);
      * Mutter and the portal take smooth-scroll units (1 per notch-step of 10). */
     dx /= 10.0;
@@ -295,6 +326,10 @@ void tr_rd_key(uint32_t evdev_keycode, bool down) {
     if (evdev_keycode == 0) return;
     route_t r;
     if (!find_route(NULL, &r)) return;
+    if (r.transport == TR_RD_VIA_KWIN) {
+        tr_rd_kwin_key(evdev_keycode, down);
+        return;
+    }
     sd_bus *bus = tr_dbus_lock();
     if (!bus) return;
     if (r.backend == TR_DESKTOP_MUTTER) {

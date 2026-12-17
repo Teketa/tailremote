@@ -15,6 +15,12 @@
 
 #define TR_RD_VIRTUAL_NAME "TAILREMOTE"
 
+typedef enum {
+    TR_RD_VIA_MUTTER = 0,
+    TR_RD_VIA_PORTAL = 1,
+    TR_RD_VIA_KWIN = 2,
+} tr_rd_transport_t;
+
 typedef struct tr_rd_stream {
     int backend;              /* tr_desktop_backend_t */
     char display_id[64];
@@ -22,6 +28,8 @@ typedef struct tr_rd_stream {
     int pw_fd;                /* portal: PipeWire remote fd owned by the stream, -1 = default daemon */
     int width;                /* stream coordinate space for absolute pointer motion */
     int height;
+    int pixel_width;          /* native pixel size when known (0 = unknown) */
+    int pixel_height;
     bool is_virtual;
     int virt_width;           /* requested virtual size (negotiated in the format) */
     int virt_height;
@@ -29,6 +37,9 @@ typedef struct tr_rd_stream {
     uint32_t virt_generation;
     atomic_bool closed;       /* compositor closed the session: capture should reopen */
     atomic_bool retire;       /* host removed the display: capture should stop using it */
+
+    int transport;            /* tr_rd_transport_t: who opened the stream */
+    void *kwin;               /* KWin screencast stream (tr_rd_kwin.c) */
 
     /* backend private */
     char rd_path[256];        /* Mutter RemoteDesktop session / portal session handle */

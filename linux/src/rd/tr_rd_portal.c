@@ -417,6 +417,10 @@ int tr_rd_portal_open(tr_rd_stream_t *st, bool show_cursor) {
     st->node_id = pick->node;
     st->width = pick->w;
     st->height = pick->h;
+    if (want && want->width > 0 && want->height > 0) {
+        st->pixel_width = want->width;  /* wl_output mode: native pixels */
+        st->pixel_height = want->height;
+    }
     snprintf(st->rd_path, sizeof(st->rd_path), "%s", g_portal.session);
     st->pw_fd = fcntl(g_portal.pw_fd, F_DUPFD_CLOEXEC, 3);
     pthread_mutex_unlock(&g_setup_mu);

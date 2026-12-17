@@ -99,6 +99,8 @@ static char *build_status_json(tr_host_t *host, const tailhttp_req_t *req, bool 
         tr_jb_kv_uint(&jb, "framesEncoded", atomic_load(&s->frames_encoded));
         if (s->backend[0]) tr_jb_kv_str(&jb, "encoder", s->backend);
         tr_jb_kv_str(&jb, "capture", atomic_load(&s->capture_dmabuf) ? "dmabuf" : "shm");
+        tr_jb_kv_int(&jb, "captureWidth", (int64_t)atomic_load(&s->capture_src_width));
+        tr_jb_kv_int(&jb, "captureHeight", (int64_t)atomic_load(&s->capture_src_height));
         if (!s->direct) {
             char npath[96] = {0};
             if (tr_tailscale_peer_network_path(&host->ts, s->owner, npath, sizeof(npath))) {

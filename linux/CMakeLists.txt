@@ -53,6 +53,20 @@ tr_add_wayland_protocol("${CMAKE_CURRENT_SOURCE_DIR}/protocols/virtual-keyboard-
 tr_add_wayland_protocol("${WAYLAND_PROTOCOLS_DIR}/unstable/idle-inhibit/idle-inhibit-unstable-v1.xml" "idle-inhibit-unstable-v1")
 tr_add_wayland_protocol("${WAYLAND_PROTOCOLS_DIR}/stable/xdg-shell/xdg-shell.xml" "xdg-shell")
 
+# KDE Plasma: KWin screencast + fake input (KRfb-style, no portal dialog).
+# Fedora: plasma-wayland-protocols-devel, Debian/Ubuntu: plasma-wayland-protocols.
+find_package(PlasmaWaylandProtocols QUIET)
+set(TR_HAS_KWIN OFF)
+if(PlasmaWaylandProtocols_FOUND AND EXISTS "${PLASMA_WAYLAND_PROTOCOLS_DIR}/zkde-screencast-unstable-v1.xml")
+  set(TR_HAS_KWIN ON)
+  tr_add_wayland_protocol("${PLASMA_WAYLAND_PROTOCOLS_DIR}/zkde-screencast-unstable-v1.xml" "zkde-screencast-unstable-v1")
+  tr_add_wayland_protocol("${PLASMA_WAYLAND_PROTOCOLS_DIR}/fake-input.xml" "fake-input")
+  tr_add_wayland_protocol("${WAYLAND_PROTOCOLS_DIR}/unstable/xdg-output/xdg-output-unstable-v1.xml" "xdg-output-unstable-v1")
+  message(STATUS "KDE KWin screencast support: enabled")
+else()
+  message(STATUS "KDE KWin screencast support: disabled (install plasma-wayland-protocols); KDE uses the portal")
+endif()
+
 set(TR_SHARED_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../shared")
 
 add_library(tailopus STATIC
@@ -122,6 +136,8 @@ set(TR_LINUX_SOURCES
   src/rd/tr_rd_mutter.c
   src/rd/tr_rd_portal.c
   src/rd/tr_rd_displays.c
+  src/rd/tr_rd_clipboard.c
+  src/rd/tr_rd_kwin.c
   src/encoder/tr_encoder_nvenc.c
   src/encoder/tr_encoder_nvenc_probe.c
   src/encoder/tr_encoder_vaapi.c
@@ -203,6 +219,9 @@ target_link_libraries(tailremote PRIVATE
   m
 )
 target_compile_definitions(tailremote PRIVATE TAILREMOTE_HAS_PIPEWIRE=1)
+if(TR_HAS_KWIN)
+  target_compile_definitions(tailremote PRIVATE TAILREMOTE_HAS_KWIN=1)
+endif()
 
 include(CTest)
 if(BUILD_TESTING)

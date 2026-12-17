@@ -484,7 +484,8 @@ void tr_capture_set_show_cursor(tr_capture_t *cap, bool show) {
 
 void tr_capture_disable_dmabuf(tr_capture_t *cap) {
     if (cap && cap->pw) {
-        return; /* PipeWire path is shared-memory only */
+        tr_pw_capture_disable_dmabuf(cap->pw);
+        return;
     }
     if (!cap) {
         return;

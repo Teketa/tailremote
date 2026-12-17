@@ -249,15 +249,19 @@ static bool init_vpp(tr_vaapi_ctx_t *enc) {
         return true;
     }
 
-    if (enc->libs.vaCreateConfig(enc->dpy, VAProfileNone, VAEntrypointVideoProc,
-                                 NULL, 0, &enc->vpp_cfg_id) != VA_STATUS_SUCCESS) {
+    VAStatus st = enc->libs.vaCreateConfig(enc->dpy, VAProfileNone, VAEntrypointVideoProc,
+                                           NULL, 0, &enc->vpp_cfg_id);
+    if (st != VA_STATUS_SUCCESS) {
+        fprintf(stderr, "[vaapi] VPP vaCreateConfig failed: %d\n", st);
         return false;
     }
 
-    if (enc->libs.vaCreateContext(enc->dpy, enc->vpp_cfg_id,
-                                  (int)enc->aligned_w, (int)enc->aligned_h,
-                                  VA_PROGRESSIVE, &enc->input_surface, 1,
-                                  &enc->vpp_ctx_id) != VA_STATUS_SUCCESS) {
+    st = enc->libs.vaCreateContext(enc->dpy, enc->vpp_cfg_id,
+                                   (int)enc->aligned_w, (int)enc->aligned_h,
+                                   VA_PROGRESSIVE, &enc->input_surface, 1,
+                                   &enc->vpp_ctx_id);
+    if (st != VA_STATUS_SUCCESS) {
+        fprintf(stderr, "[vaapi] VPP vaCreateContext failed: %d\n", st);
         enc->libs.vaDestroyConfig(enc->dpy, enc->vpp_cfg_id);
         enc->vpp_cfg_id = VA_INVALID_ID;
         return false;

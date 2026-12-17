@@ -65,6 +65,8 @@ typedef struct tr_session {
     atomic_bool pacer_active;
     atomic_bool tearing_down;
     atomic_bool capture_dmabuf;
+    atomic_uint capture_src_width;  /* size delivered by the compositor, before scaling */
+    atomic_uint capture_src_height;
     atomic_uint_fast64_t frames_encoded;
     atomic_uint_fast64_t disconnected_ms;
     uint64_t created_ms;

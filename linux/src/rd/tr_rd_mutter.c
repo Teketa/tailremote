@@ -7,6 +7,7 @@
  * what gnome-remote-desktop uses for unattended access.
  */
 #include "rd/tr_rd.h"
+#include "rd/tr_rd_clipboard.h"
 #include "rd/tr_dbus.h"
 #include "rd/tr_desktop.h"
 
@@ -142,6 +143,7 @@ int tr_rd_mutter_open(tr_rd_stream_t *st, bool show_cursor) {
         log_err("RemoteDesktop.Session.Start", r, &err);
         goto fail;
     }
+    tr_rd_clipboard_attach_locked(bus, st);
     tr_dbus_unlock();
     tr_dbus_kick();
 
@@ -182,6 +184,7 @@ fail:
     }
     sd_bus_error_free(&err);
     if (bus) {
+        tr_rd_clipboard_detach_locked(bus, st);
         if (st->slot_closed) {
             sd_bus_slot_unref((sd_bus_slot *)st->slot_closed);
             st->slot_closed = NULL;
@@ -199,6 +202,7 @@ fail:
 void tr_rd_mutter_close(tr_rd_stream_t *st) {
     sd_bus *bus = tr_dbus_lock();
     if (!bus) return;
+    tr_rd_clipboard_detach_locked(bus, st);
     if (st->slot_closed) {
         sd_bus_slot_unref((sd_bus_slot *)st->slot_closed);
         st->slot_closed = NULL;

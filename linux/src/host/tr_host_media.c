@@ -49,6 +49,8 @@ static void on_capture_frame(const tr_frame_t *frame, void *userdata) {
     if (!s || !frame || frame->width == 0 || frame->height == 0) return;
     if (!atomic_load(&s->connected) || atomic_load(&s->tearing_down)) return;
 
+    atomic_store(&s->capture_src_width, frame->width);
+    atomic_store(&s->capture_src_height, frame->height);
     pthread_mutex_lock(&s->media_mu);
     int cur_fps = s->fps > 0 ? s->fps : 60;
     uint32_t enc_w = frame->width;
