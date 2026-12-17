@@ -46,23 +46,28 @@ WebRTC on the Tailscale interface: `sudo ufw allow in on tailscale0`.
 
 ## Bazzite / Fedora Atomic (no root, installs to ~/.local)
 
-`/usr` is read-only on Bazzite, so build inside a toolbox and install into your home
-directory. The toolbox matches the host's Fedora release, so the binary links against
-the same libraries the host has.
+`/usr` is read-only on Bazzite, so build inside a Distrobox container (Bazzite ships
+Distrobox, not Toolbx) and install into your home directory. The container uses the
+same Fedora release as the host, so the binary links against the same libraries the
+host has. Distrobox shares your home directory, so run these from the repository
+checkout and the build lands in it.
 
 ```bash
-toolbox create tailremote-build
+distrobox create -n tailremote-build -i registry.fedoraproject.org/fedora-toolbox:$(rpm -E %fedora)
 ```
 
 ```bash
-toolbox run -c tailremote-build sudo dnf install -y gcc cmake ninja-build pkgconf-pkg-config wayland-devel wayland-protocols-devel pipewire-devel systemd-devel openssl-devel python3
+distrobox enter tailremote-build -- sudo dnf install -y gcc cmake ninja-build pkgconf-pkg-config wayland-devel wayland-protocols-devel pipewire-devel systemd-devel openssl-devel python3
 ```
 
 ```bash
-toolbox run -c tailremote-build bash -c 'cmake -S linux -B build-linux -G Ninja -DCMAKE_BUILD_TYPE=Release && cmake --build build-linux'
+distrobox enter tailremote-build -- bash -c 'cmake -S linux -B build-linux -G Ninja -DCMAKE_BUILD_TYPE=Release && cmake --build build-linux'
 ```
 
-Then, on the host (not in the toolbox):
+If `rpm` is not available, use the `VERSION_ID` from `/etc/os-release` in place of
+`$(rpm -E %fedora)`.
+
+Then, on the host (not in the container):
 
 ```bash
 linux/packaging/install-user.sh build-linux --enable
