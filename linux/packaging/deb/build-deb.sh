@@ -4,7 +4,7 @@
 #   linux/packaging/deb/build-deb.sh [BUILD_DIR] [OUT_DIR]
 #
 # BUILD_DIR defaults to ./build-linux, OUT_DIR to BUILD_DIR. The version comes
-# from the newest "## vX.Y.Z" section of CHANGELOG.md.
+# from the newest "## vX.Y.Z" section of CHANGELOG.md, plus the git commit.
 set -euo pipefail
 
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)"
@@ -15,6 +15,14 @@ out_dir="$(cd "$out_dir" && pwd)"
 
 version="$(sed -n 's/^## v\([0-9][0-9.]*\).*/\1/p' "${repo_root}/CHANGELOG.md" | head -n1)"
 [[ -n "$version" ]] || { echo "error: no version in CHANGELOG.md" >&2; exit 1; }
+# Mark builds with the commit (and uncommitted changes) so apt treats each new
+# build as an upgrade: 2.2.0 < 2.2.0+git20261217.3d358bb < ...+git20261217.4a1b2c3
+if commit="$(git -C "$repo_root" log -1 --format=%cd.%h --date=format:%Y%m%d%H%M 2>/dev/null)"; then
+    version="${version}+git${commit}"
+    if ! git -C "$repo_root" diff --quiet HEAD -- linux tailrtc shared web 2>/dev/null; then
+        version="${version}.dirty$(date +%Y%m%d%H%M%S)"
+    fi
+fi
 arch="$(dpkg --print-architecture)"
 
 [[ -x "${build_dir}/tailremote" ]] || { echo "error: ${build_dir}/tailremote not built" >&2; exit 1; }

@@ -421,3 +421,71 @@ bool tr_vaapi_probe(bool *has_h264, bool *has_hevc, char *vendor_out, size_t ven
     if (has_hevc) *has_hevc = hevc;
     return h264 || hevc;
 }
+
+static uint8_t clamp_u8(int v, int lo, int hi) {
+    if (v < lo) v = lo;
+    if (v > hi) v = hi;
+    return (uint8_t)v;
+}
+
+/*
+ * Some encoders (Intel low-power / VDEnc HEVC in particular) apply certain
+ * coding tools whether or not they are requested and report them as
+ * REQUIRED. Advertising them as off in our own SPS/PPS/slice headers makes
+ * every decoder mispredict moving blocks, which shows up as smearing that
+ * never heals on static content. Mirror the driver, as FFmpeg does.
+ */
+void tr_vaapi_query_hevc_tools(tr_vaapi_ctx_t *enc) {
+    tr_hevc_tools_t *t = &enc->hevc;
+    memset(t, 0, sizeof(*t));
+    t->cu_qp_delta = true;
+    t->log2_ctb = 6;
+    t->log2_min_cb = 3;
+    t->log2_max_tb = 5;
+    t->log2_min_tb = 2;
+    t->depth_inter = 2;
+    t->depth_intra = 2;
+    if (enc->codec != TR_CODEC_HEVC) return;
+
+    VAConfigAttrib a[2];
+    a[0].type = VAConfigAttribEncHEVCFeatures;
+    a[0].value = 0;
+    a[1].type = VAConfigAttribEncHEVCBlockSizes;
+    a[1].value = 0;
+    if (enc->libs.vaGetConfigAttributes(enc->dpy, enc->va_profile, enc->va_entrypoint, a, 2) != VA_STATUS_SUCCESS) {
+        return;
+    }
+    enum { NO = 0, OPT = 1, REQ = 2 };
+    if (a[0].value != VA_ATTRIB_NOT_SUPPORTED) {
+        uint32_t f = a[0].value;
+#define FEAT(i) ((f >> (2 * (i))) & 3u)
+        t->amp               = FEAT(2) == REQ;
+        t->sao               = FEAT(3) == REQ;
+        t->tmvp              = FEAT(5) == REQ;
+        t->strong_intra      = FEAT(6) == REQ;
+        t->sign_hiding       = FEAT(8) == REQ;
+        t->constrained_intra = FEAT(9) == REQ;
+        t->transform_skip    = FEAT(10) == REQ;
+        t->cu_qp_delta       = FEAT(11) != NO;
+        if (FEAT(4) == REQ) fprintf(stderr, "[vaapi] HEVC encoder requires PCM, which is not supported\n");
+#undef FEAT
+    }
+    if (a[1].value != VA_ATTRIB_NOT_SUPPORTED) {
+        uint32_t b = a[1].value;
+#define BLK(i) ((int)((b >> (2 * (i))) & 3u))
+        int max_ctb = 3 + BLK(0), min_ctb = 3 + BLK(1);
+        t->log2_ctb    = clamp_u8(6, min_ctb, max_ctb);
+        t->log2_min_cb = clamp_u8(3 + BLK(2), 3, t->log2_ctb);
+        t->log2_max_tb = clamp_u8(5, 2, 2 + BLK(3));
+        if (t->log2_max_tb > t->log2_ctb) t->log2_max_tb = t->log2_ctb;
+        t->log2_min_tb = clamp_u8(2 + BLK(4), 2, t->log2_max_tb);
+        t->depth_inter = clamp_u8(2, BLK(6), BLK(5));
+        t->depth_intra = clamp_u8(2, BLK(8), BLK(7));
+#undef BLK
+    }
+    fprintf(stderr, "[vaapi] HEVC tools (features 0x%08x, blocks 0x%08x): ctu %u, cb>=%u, tb %u..%u, depth %u/%u, "
+            "amp %d sao %d tmvp %d sdh %d tskip %d cuqp %d strong %d cip %d\n",
+            a[0].value, a[1].value, 1u << t->log2_ctb, 1u << t->log2_min_cb, 1u << t->log2_min_tb,
+            1u << t->log2_max_tb, t->depth_inter, t->depth_intra, t->amp, t->sao, t->tmvp, t->sign_hiding,
+            t->transform_skip, t->cu_qp_delta, t->strong_intra, t->constrained_intra);
+}

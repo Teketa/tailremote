@@ -285,12 +285,17 @@ int tr_vaapi_build_hevc_buffers(tr_vaapi_ctx_t *enc, bool is_idr,
         seq.seq_fields.bits.chroma_format_idc = 1;
         seq.seq_fields.bits.low_delay_seq     = 1;
 
-        seq.log2_min_luma_coding_block_size_minus3   = 0; /* 8x8 min CB */
-        seq.log2_diff_max_min_luma_coding_block_size = 3; /* 64x64 CTU */
-        seq.log2_min_transform_block_size_minus2     = 0; /* 4x4 min TB */
-        seq.log2_diff_max_min_transform_block_size   = 3; /* 32x32 max TB */
-        seq.max_transform_hierarchy_depth_inter      = 2;
-        seq.max_transform_hierarchy_depth_intra      = 2;
+        const tr_hevc_tools_t *t = &enc->hevc;
+        seq.log2_min_luma_coding_block_size_minus3   = (uint8_t)(t->log2_min_cb - 3U);
+        seq.log2_diff_max_min_luma_coding_block_size = (uint8_t)(t->log2_ctb - t->log2_min_cb);
+        seq.log2_min_transform_block_size_minus2     = (uint8_t)(t->log2_min_tb - 2U);
+        seq.log2_diff_max_min_transform_block_size   = (uint8_t)(t->log2_max_tb - t->log2_min_tb);
+        seq.max_transform_hierarchy_depth_inter      = t->depth_inter;
+        seq.max_transform_hierarchy_depth_intra      = t->depth_intra;
+        seq.seq_fields.bits.amp_enabled_flag                    = t->amp ? 1U : 0U;
+        seq.seq_fields.bits.sample_adaptive_offset_enabled_flag = t->sao ? 1U : 0U;
+        seq.seq_fields.bits.sps_temporal_mvp_enabled_flag       = t->tmvp ? 1U : 0U;
+        seq.seq_fields.bits.strong_intra_smoothing_enabled_flag = t->strong_intra ? 1U : 0U;
 
         seq.vui_parameters_present_flag             = 1;
         seq.vui_fields.bits.vui_timing_info_present_flag = 1;
@@ -327,10 +332,11 @@ int tr_vaapi_build_hevc_buffers(tr_vaapi_ctx_t *enc, bool is_idr,
         pic.reference_frames[0].flags         = VA_PICTURE_HEVC_RPS_ST_CURR_BEFORE;
     }
 
+    const bool hevc_tmvp = enc->hevc.tmvp && !is_idr && enc->has_ref;
     pic.coded_buf                              = enc->coded_buf;
-    pic.collocated_ref_pic_index               = 0xFF;
+    pic.collocated_ref_pic_index               = hevc_tmvp ? 0 : 0xFF;
     pic.pic_init_qp                            = 26;
-    pic.diff_cu_qp_delta_depth                 = 3;
+    pic.diff_cu_qp_delta_depth                 = (uint8_t)tr_vaapi_hevc_cu_qp_depth(enc);
     pic.num_ref_idx_l0_default_active_minus1   = 0;
     pic.num_ref_idx_l1_default_active_minus1   = 0;
     pic.slice_pic_parameter_set_id             = 0;
@@ -339,7 +345,10 @@ int tr_vaapi_build_hevc_buffers(tr_vaapi_ctx_t *enc, bool is_idr,
     pic.pic_fields.bits.idr_pic_flag                           = is_idr ? 1U : 0U;
     pic.pic_fields.bits.coding_type                            = is_idr ? 1U : 2U; /* 1=I, 2=P */
     pic.pic_fields.bits.reference_pic_flag                     = 1U;
-    pic.pic_fields.bits.cu_qp_delta_enabled_flag               = 1U;
+    pic.pic_fields.bits.cu_qp_delta_enabled_flag               = enc->hevc.cu_qp_delta ? 1U : 0U;
+    pic.pic_fields.bits.sign_data_hiding_enabled_flag          = enc->hevc.sign_hiding ? 1U : 0U;
+    pic.pic_fields.bits.constrained_intra_pred_flag            = enc->hevc.constrained_intra ? 1U : 0U;
+    pic.pic_fields.bits.transform_skip_enabled_flag            = enc->hevc.transform_skip ? 1U : 0U;
     pic.pic_fields.bits.pps_loop_filter_across_slices_enabled_flag = 1U;
 
     if (add_buffer(enc, VAEncPictureParameterBufferType,
@@ -362,7 +371,7 @@ int tr_vaapi_build_hevc_buffers(tr_vaapi_ctx_t *enc, bool is_idr,
         }
         if (enc->packed_hdr_caps & VA_ENC_PACKED_HEADER_PICTURE) {
             uint8_t pps_nal[128];
-            size_t pps_len = tr_vaapi_pack_hevc_pps(pps_nal, sizeof(pps_nal));
+            size_t pps_len = tr_vaapi_pack_hevc_pps(enc, pps_nal, sizeof(pps_nal));
             if (add_packed_header(enc, VAEncPackedHeaderPicture,
                                   pps_nal, pps_len, bufs, nbufs, max_bufs) != 0) {
                 return -1;
@@ -375,13 +384,18 @@ int tr_vaapi_build_hevc_buffers(tr_vaapi_ctx_t *enc, bool is_idr,
     VAEncSliceParameterBufferHEVC slice;
     memset(&slice, 0, sizeof(slice));
     slice.slice_segment_address      = 0;
-    slice.num_ctu_in_slice           = ((enc->aligned_w + 63U) / 64U) *
-                                       ((enc->aligned_h + 63U) / 64U);
+    const uint32_t ctb = 1U << enc->hevc.log2_ctb;
+    slice.num_ctu_in_slice           = ((enc->aligned_w + ctb - 1U) / ctb) *
+                                       ((enc->aligned_h + ctb - 1U) / ctb);
     slice.slice_type                 = is_idr ? 2U : (use_gpb ? 0U : 1U);
     slice.slice_pic_parameter_set_id = 0;
     slice.max_num_merge_cand         = 5;
     slice.slice_fields.bits.last_slice_of_pic_flag = 1U;
     slice.slice_fields.bits.slice_loop_filter_across_slices_enabled_flag = 1U;
+    slice.slice_fields.bits.slice_temporal_mvp_enabled_flag = hevc_tmvp ? 1U : 0U;
+    slice.slice_fields.bits.collocated_from_l0_flag         = 1U;
+    slice.slice_fields.bits.slice_sao_luma_flag             = enc->hevc.sao ? 1U : 0U;
+    slice.slice_fields.bits.slice_sao_chroma_flag           = enc->hevc.sao ? 1U : 0U;
 
     for (int i = 0; i < 15; i++) {
         slice.ref_pic_list0[i].picture_id = VA_INVALID_SURFACE;

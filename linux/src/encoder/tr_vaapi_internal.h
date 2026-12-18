@@ -63,6 +63,19 @@ typedef struct {
     PFN_vaPutImage               vaPutImage;
 } vaapi_libs_t;
 
+/* HEVC coding tools, from the driver's VAConfigAttribEncHEVCFeatures /
+ * VAConfigAttribEncHEVCBlockSizes. Written into our packed SPS/PPS/slice
+ * headers and the VA parameters alike, so they always agree. */
+typedef struct {
+    bool amp, sao, tmvp, strong_intra, sign_hiding, constrained_intra, transform_skip, cu_qp_delta;
+    uint8_t log2_ctb;        /* CTU size, 4..6 */
+    uint8_t log2_min_cb;     /* min luma coding block, 3.. */
+    uint8_t log2_max_tb;     /* max luma transform block, 2..5 */
+    uint8_t log2_min_tb;
+    uint8_t depth_inter;     /* max_transform_hierarchy_depth_inter */
+    uint8_t depth_intra;
+} tr_hevc_tools_t;
+
 typedef struct tr_vaapi_ctx {
     pthread_mutex_t lock;
     vaapi_libs_t    libs;
@@ -80,6 +93,7 @@ typedef struct tr_vaapi_ctx {
     VAEntrypoint va_entrypoint;
     uint32_t     rc_mode;
     uint32_t     packed_hdr_caps;
+    tr_hevc_tools_t hevc;
 
     VASurfaceID  input_surface;
     VASurfaceID  recon_surfaces[2];
@@ -147,6 +161,8 @@ size_t tr_vaapi_pack_h264_slice_hdr(const tr_vaapi_ctx_t *enc, bool is_idr,
                                     uint8_t *out, size_t out_cap, uint32_t *out_bits);
 size_t tr_vaapi_pack_hevc_vps(const tr_vaapi_ctx_t *enc, uint8_t *out, size_t out_cap);
 size_t tr_vaapi_pack_hevc_sps(const tr_vaapi_ctx_t *enc, uint8_t *out, size_t out_cap);
-size_t tr_vaapi_pack_hevc_pps(uint8_t *out, size_t out_cap);
+size_t tr_vaapi_pack_hevc_pps(const tr_vaapi_ctx_t *enc, uint8_t *out, size_t out_cap);
+void tr_vaapi_query_hevc_tools(tr_vaapi_ctx_t *enc);
+uint32_t tr_vaapi_hevc_cu_qp_depth(const tr_vaapi_ctx_t *enc);
 size_t tr_vaapi_pack_hevc_slice_hdr(const tr_vaapi_ctx_t *enc, bool is_idr,
                                     uint8_t *out, size_t out_cap, uint32_t *out_bits);

@@ -335,15 +335,16 @@ size_t tr_vaapi_pack_hevc_sps(const tr_vaapi_ctx_t *enc, uint8_t *out, size_t ou
     bs_put_ue(&bs, 1); /* sps_max_dec_pic_buffering_minus1[0] */
     bs_put_ue(&bs, 0); /* sps_max_num_reorder_pics[0] */
     bs_put_ue(&bs, 0); /* sps_max_latency_increase_plus1[0] */
-    bs_put_ue(&bs, 0); /* log2_min_luma_coding_block_size_minus3 = 8x8 */
-    bs_put_ue(&bs, 3); /* log2_diff_max_min_luma_coding_block_size = 64x64 CTU */
-    bs_put_ue(&bs, 0); /* log2_min_luma_transform_block_size_minus2 = 4x4 */
-    bs_put_ue(&bs, 3); /* log2_diff_max_min_transform_block_size = 32x32 */
-    bs_put_ue(&bs, 2); /* max_transform_hierarchy_depth_inter */
-    bs_put_ue(&bs, 2); /* max_transform_hierarchy_depth_intra */
+    const tr_hevc_tools_t *t = &enc->hevc;
+    bs_put_ue(&bs, (uint32_t)t->log2_min_cb - 3U);              /* log2_min_luma_coding_block_size_minus3 */
+    bs_put_ue(&bs, (uint32_t)(t->log2_ctb - t->log2_min_cb));   /* log2_diff_max_min_luma_coding_block_size */
+    bs_put_ue(&bs, (uint32_t)t->log2_min_tb - 2U);              /* log2_min_luma_transform_block_size_minus2 */
+    bs_put_ue(&bs, (uint32_t)(t->log2_max_tb - t->log2_min_tb));/* log2_diff_max_min_transform_block_size */
+    bs_put_ue(&bs, t->depth_inter); /* max_transform_hierarchy_depth_inter */
+    bs_put_ue(&bs, t->depth_intra); /* max_transform_hierarchy_depth_intra */
     bs_put_bits(&bs, 0, 1); /* scaling_list_enabled_flag */
-    bs_put_bits(&bs, 0, 1); /* amp_enabled_flag */
-    bs_put_bits(&bs, 0, 1); /* sample_adaptive_offset_enabled_flag */
+    bs_put_bits(&bs, t->amp ? 1U : 0U, 1); /* amp_enabled_flag */
+    bs_put_bits(&bs, t->sao ? 1U : 0U, 1); /* sample_adaptive_offset_enabled_flag */
     bs_put_bits(&bs, 0, 1); /* pcm_enabled_flag */
 
     /* Single short-term RPS: 1 negative reference at delta_poc = -1 */
@@ -354,8 +355,8 @@ size_t tr_vaapi_pack_hevc_sps(const tr_vaapi_ctx_t *enc, uint8_t *out, size_t ou
     bs_put_bits(&bs, 1, 1); /* used_by_curr_pic_s0_flag[0] */
 
     bs_put_bits(&bs, 0, 1); /* long_term_ref_pics_present_flag */
-    bs_put_bits(&bs, 0, 1); /* sps_temporal_mvp_enabled_flag */
-    bs_put_bits(&bs, 0, 1); /* strong_intra_smoothing_enabled_flag */
+    bs_put_bits(&bs, t->tmvp ? 1U : 0U, 1); /* sps_temporal_mvp_enabled_flag */
+    bs_put_bits(&bs, t->strong_intra ? 1U : 0U, 1); /* strong_intra_smoothing_enabled_flag */
 
     /* VUI parameters: BT.709 limited range + timing info */
     bs_put_bits(&bs, 1, 1); /* vui_parameters_present_flag */
@@ -387,7 +388,13 @@ size_t tr_vaapi_pack_hevc_sps(const tr_vaapi_ctx_t *enc, uint8_t *out, size_t ou
     return bs_to_annexb(&bs, hdr, 2, out, out_cap);
 }
 
-size_t tr_vaapi_pack_hevc_pps(uint8_t *out, size_t out_cap) {
+uint32_t tr_vaapi_hevc_cu_qp_depth(const tr_vaapi_ctx_t *enc) {
+    int d = (int)enc->hevc.log2_ctb - (int)enc->hevc.log2_min_cb;
+    return d > 3 ? 3U : (uint32_t)(d < 0 ? 0 : d);
+}
+
+size_t tr_vaapi_pack_hevc_pps(const tr_vaapi_ctx_t *enc, uint8_t *out, size_t out_cap) {
+    const tr_hevc_tools_t *t = &enc->hevc;
     tr_bs_t bs;
     bs_init(&bs);
 
@@ -396,15 +403,17 @@ size_t tr_vaapi_pack_hevc_pps(uint8_t *out, size_t out_cap) {
     bs_put_bits(&bs, 0, 1); /* dependent_slice_segments_enabled_flag */
     bs_put_bits(&bs, 0, 1); /* output_flag_present_flag */
     bs_put_bits(&bs, 0, 3); /* num_extra_slice_header_bits */
-    bs_put_bits(&bs, 0, 1); /* sign_data_hiding_enabled_flag */
+    bs_put_bits(&bs, t->sign_hiding ? 1U : 0U, 1); /* sign_data_hiding_enabled_flag */
     bs_put_bits(&bs, 0, 1); /* cabac_init_present_flag */
     bs_put_ue(&bs, 0); /* num_ref_idx_l0_default_active_minus1 */
     bs_put_ue(&bs, 0); /* num_ref_idx_l1_default_active_minus1 */
     bs_put_se(&bs, 0); /* init_qp_minus26 */
-    bs_put_bits(&bs, 0, 1); /* constrained_intra_pred_flag */
-    bs_put_bits(&bs, 0, 1); /* transform_skip_enabled_flag */
-    bs_put_bits(&bs, 1, 1); /* cu_qp_delta_enabled_flag */
-    bs_put_ue(&bs, 3); /* diff_cu_qp_delta_depth */
+    bs_put_bits(&bs, t->constrained_intra ? 1U : 0U, 1); /* constrained_intra_pred_flag */
+    bs_put_bits(&bs, t->transform_skip ? 1U : 0U, 1); /* transform_skip_enabled_flag */
+    bs_put_bits(&bs, t->cu_qp_delta ? 1U : 0U, 1); /* cu_qp_delta_enabled_flag */
+    if (t->cu_qp_delta) {
+        bs_put_ue(&bs, tr_vaapi_hevc_cu_qp_depth(enc)); /* diff_cu_qp_delta_depth */
+    }
     bs_put_se(&bs, 0); /* pps_cb_qp_offset */
     bs_put_se(&bs, 0); /* pps_cr_qp_offset */
     bs_put_bits(&bs, 0, 1); /* pps_slice_chroma_qp_offsets_present_flag */
@@ -438,14 +447,28 @@ size_t tr_vaapi_pack_hevc_slice_hdr(const tr_vaapi_ctx_t *enc, bool is_idr,
     const bool use_gpb = (enc->va_entrypoint == VAEntrypointEncSliceLP);
     bs_put_ue(&bs, 0);
     bs_put_ue(&bs, is_idr ? 2U : (use_gpb ? 0U : 1U));
+    const tr_hevc_tools_t *t = &enc->hevc;
+    const bool slice_tmvp = !is_idr && t->tmvp;
     if (!is_idr) {
-        bs_put_bits(&bs, (uint32_t)(enc->poc & 0xFF), 8);
-        bs_put_bits(&bs, 1, 1);
-        bs_put_bits(&bs, 0, 1);
-        if (use_gpb) {
-            bs_put_bits(&bs, 0, 1);
+        bs_put_bits(&bs, (uint32_t)(enc->poc & 0xFF), 8); /* slice_pic_order_cnt_lsb */
+        bs_put_bits(&bs, 1, 1);                            /* short_term_ref_pic_set_sps_flag */
+        if (t->tmvp) {
+            bs_put_bits(&bs, slice_tmvp ? 1U : 0U, 1);     /* slice_temporal_mvp_enabled_flag */
         }
-        bs_put_ue(&bs, 0);
+    }
+    if (t->sao) {
+        bs_put_bits(&bs, 1, 1); /* slice_sao_luma_flag */
+        bs_put_bits(&bs, 1, 1); /* slice_sao_chroma_flag */
+    }
+    if (!is_idr) {
+        bs_put_bits(&bs, 0, 1);         /* num_ref_idx_active_override_flag */
+        if (use_gpb) {
+            bs_put_bits(&bs, 0, 1);     /* mvd_l1_zero_flag */
+        }
+        if (slice_tmvp && use_gpb) {
+            bs_put_bits(&bs, 1, 1);     /* collocated_from_l0_flag (single ref: no collocated_ref_idx) */
+        }
+        bs_put_ue(&bs, 0);              /* five_minus_max_num_merge_cand */
     }
     bs_put_se(&bs, 0);
     bs_put_bits(&bs, 1, 1);
